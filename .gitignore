@@ -18,4 +18,3 @@ cmd/ultima-grpc-cli/ultima-grpc-cli
 
 # raw execution traces exceed GitHub's 100MB limit — keep local only
 docs/benchmarks/profiles/**/*.out
-CLAUDE.md
