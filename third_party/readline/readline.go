@@ -42,6 +42,14 @@ type Config struct {
 	// Painter is an optional callback to rewrite the buffer for display.
 	Painter Painter
 
+	// FuncHint is an optional callback to display a "hint" after the end of
+	// the input buffer, rendered in a dimmed style (this is how redis-cli
+	// previews the remaining arguments of a command). It receives the
+	// current line and cursor position and returns the hint text; an empty
+	// return disables the hint for the current line. It is called on every
+	// redraw, so it must be fast and must not write to the terminal.
+	FuncHint func(line []rune, pos int) string
+
 	// FuncFilterInputRune is an optional callback to translate keyboard inputs;
 	// it takes in the input rune and returns (translation, ok). If ok is false,
 	// the rune is skipped.

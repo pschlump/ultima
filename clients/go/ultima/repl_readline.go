@@ -1,7 +1,8 @@
 // Interactive REPL for the three CLIs (§6.4) built on
 // github.com/ergochat/readline (the vendored fork in third_party/readline):
 // line editing, in-memory history, tab completion of command names (and
-// of `help` arguments), and a switchable vi/emacs editing mode via the
+// of `help` arguments), redis-cli-style argument hints (hint.go, via the
+// fork's FuncHint), and a switchable vi/emacs editing mode via the
 // client-side `\mode` meta-command. Used when stdin is a terminal; piped
 // input keeps the plain scanner REPL in repl.go.
 
@@ -26,6 +27,7 @@ func (r *Runner) REPLReadline(prompt string) int {
 		Prompt:       prompt,
 		HistoryLimit: 1000,
 		AutoComplete: cmdCompleter{},
+		FuncHint:     cmdHint,
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(r.ErrOut, "ultima: readline unavailable:", err)

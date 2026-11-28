@@ -21,6 +21,10 @@ type runeBuffer struct {
 
 	lastKill []rune
 
+	// Ultima patch: while set, no hint is rendered (history search mode
+	// reuses the buffer for its result lines; see hintRunes).
+	hintSuppressed bool
+
 	sync.Mutex
 }
 
@@ -124,7 +128,10 @@ func (r *runeBuffer) WriteRunes(s []rune) {
 	r.Lock()
 	defer r.Unlock()
 
-	if r.idx == len(r.buf) {
+	// Ultima patch: the append fast path only writes the new runes, which
+	// would leave the previous hint painted after them; take the full
+	// refresh path whenever hints are enabled.
+	if r.idx == len(r.buf) && r.getConfig().FuncHint == nil {
 		// cursor is already at end of buf data so just call
 		// append instead of refesh to save redrawing.
 		r.buf = append(r.buf, s...)
@@ -391,7 +398,24 @@ func (r *runeBuffer) MoveTo(ch rune, prevChar, reverse bool) (success bool) {
 }
 
 func (r *runeBuffer) isInLineEdge() bool {
-	sp := r.getSplitByLine(r.buf, 1)
+	return r.isInLineEdgeWith(nil)
+}
+
+// isInLineEdgeWith reports whether the cursor would sit at the right edge
+// of the terminal after printing the buffer plus hint runes (the terminal
+// defers the line wrap until one more character is printed, so the caller
+// forces it with " \b").
+func (r *runeBuffer) isInLineEdgeWith(hint []rune) bool {
+	disp := r.buf
+	if len(hint) > 0 {
+		disp = make([]rune, 0, len(r.buf)+len(hint))
+		disp = append(disp, r.buf...)
+		disp = append(disp, hint...)
+	}
+	if len(disp) > 0 && disp[len(disp)-1] == '\n' {
+		return false // cursor is at column 1 of the next line already
+	}
+	sp := r.getSplitByLine(disp, 1)
 	return len(sp[len(sp)-1]) == 0 // last line is 0 len
 }
 
@@ -538,19 +562,90 @@ func (r *runeBuffer) output() []byte {
 			}
 		}
 	}
-	if r.isInLineEdge() {
+	hint := r.hintRunes()
+	if len(hint) > 0 {
+		buf.WriteString("\033[0;90;49m") // dimmed (bright black) hint text
+		buf.WriteString(string(hint))
+		buf.WriteString("\033[0m")
+	}
+	if r.isInLineEdgeWith(hint) {
 		buf.WriteString(" \b")
 	}
 	// cursor position
-	if len(r.buf) > r.idx {
-		buf.Write(r.getBackspaceSequence())
+	if len(r.buf) > r.idx || len(hint) > 0 {
+		buf.Write(r.getBackspaceSequenceWith(hint))
 	}
 	return buf.Bytes()
 }
 
+// Ultima patch: hintRunes returns the Config.FuncHint answer as it should
+// be rendered after the end of the buffer: nil when hinting is disabled,
+// suppressed (history search), inactive, empty, or when the buffer holds a
+// newline (the line is being submitted); otherwise truncated so that it
+// never wraps onto the next display line.
+func (r *runeBuffer) hintRunes() []rune {
+	cfg := r.getConfig()
+	if cfg.FuncHint == nil || cfg.EnableMask || r.hintSuppressed || !r.isInteractive() {
+		return nil
+	}
+	if runes.Index('\n', r.buf) != -1 {
+		return nil
+	}
+	hint := []rune(cfg.FuncHint(r.buf, r.idx))
+	if len(hint) == 0 {
+		return nil
+	}
+	tWidth, _ := r.w.GetWidthHeight()
+	if tWidth <= 0 {
+		return nil
+	}
+	// columns left on the last display line of prompt+buffer; nextWidth 0
+	// asks SplitByLine not to append the empty end-of-line marker
+	sp := r.getSplitByLine(r.buf, 0)
+	used := 0
+	for _, rr := range sp[len(sp)-1] {
+		used += runes.Width(rr)
+	}
+	avail := tWidth - used
+	if avail <= 0 {
+		return nil
+	}
+	w := 0
+	cut := 0
+	for cut < len(hint) {
+		w += runes.Width(hint[cut])
+		if w > avail {
+			break
+		}
+		cut++
+	}
+	return hint[:cut]
+}
+
 func (r *runeBuffer) getBackspaceSequence() []byte {
-	bcnt := len(r.buf) - r.idx // backwards count to index
-	sp := r.getSplitByLine(r.buf, 1)
+	return r.getBackspaceSequenceWith(nil)
+}
+
+// suppressHint turns hint rendering off or on (used by history search
+// mode, which reuses the buffer for its result lines).
+func (r *runeBuffer) suppressHint(on bool) {
+	r.Lock()
+	defer r.Unlock()
+	r.hintSuppressed = on
+}
+
+// getBackspaceSequenceWith returns the escape sequence moving the cursor
+// from the end of the printed line (buffer plus any hint runes) back to
+// the buffer index position.
+func (r *runeBuffer) getBackspaceSequenceWith(hint []rune) []byte {
+	bcnt := len(r.buf) - r.idx + len(hint) // backwards count to index
+	disp := r.buf
+	if len(hint) > 0 {
+		disp = make([]rune, 0, len(r.buf)+len(hint))
+		disp = append(disp, r.buf...)
+		disp = append(disp, hint...)
+	}
+	sp := r.getSplitByLine(disp, 1)
 
 	// Calculate how many lines up to the index line
 	up := 0

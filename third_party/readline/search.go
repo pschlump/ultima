@@ -112,6 +112,7 @@ func (o *opSearch) SearchMode(dir searchDirection) bool {
 	o.inMode = true
 	o.dir = dir
 	o.source = o.history.current
+	o.buf.suppressHint(true) // Ultima patch: no hint while searching
 	if alreadyInMode {
 		o.search(false)
 	} else {
@@ -124,6 +125,10 @@ func (o *opSearch) ExitSearchMode(revert bool) {
 	o.mutex.Lock()
 	defer o.mutex.Unlock()
 
+	o.inMode = false
+	// Ultima patch: re-enable hints before the redraw below so the
+	// restored line gets its hint back.
+	o.buf.suppressHint(false)
 	if revert {
 		o.history.current = o.source
 		var redrawValue []rune
@@ -134,7 +139,6 @@ func (o *opSearch) ExitSearchMode(revert bool) {
 	}
 	o.markStart, o.markEnd = 0, 0
 	o.state = searchStateFound
-	o.inMode = false
 	o.source = nil
 	o.data = nil
 }
