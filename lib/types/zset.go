@@ -2,6 +2,7 @@ package types
 
 import (
 	"bytes"
+	"math"
 
 	"github.com/pschlump/pluto/skip_list_ts"
 )
@@ -119,25 +120,34 @@ func (z *ZSet) RemoveRankRange(start, stop int) int {
 }
 
 // ScoreRangeLoc returns the half-open ascending rank window [lo, hi) of
-// elements inside the score range, via binary search over the span-indexed
-// skiplist. Exclusive bounds are honoured exactly.
+// elements inside the score range. Each bound is one skiplist Ceil plus Rank,
+// so the lookup is O(log n), including exclusive bounds.
 func (z *ZSet) ScoreRangeLoc(minS, maxS float64, minExcl, maxExcl bool) (lo, hi int) {
-	n := z.sl.Len()
-	lo = sortSearch(n, func(i int) bool {
-		el, _ := z.sl.AtIndex(i)
-		if minExcl {
-			return el.Score > minS
-		}
-		return el.Score >= minS
-	})
-	hi = sortSearch(n, func(i int) bool {
-		el, _ := z.sl.AtIndex(i)
-		if maxExcl {
-			return el.Score >= maxS
-		}
-		return el.Score > maxS
-	})
+	lo = z.scoreRankBound(minS, minExcl)
+	hi = z.scoreRankBound(maxS, !maxExcl)
 	return lo, hi
+}
+
+// scoreRankBound returns the insertion rank at score, or immediately after
+// its representable scores when after is true. An empty member sorts before
+// every member with the same score, making Ceil select the first one.
+func (z *ZSet) scoreRankBound(score float64, after bool) int {
+	n := z.sl.Len()
+	if after {
+		if math.IsInf(score, 1) {
+			return n
+		}
+		score = math.Nextafter(score, math.Inf(1))
+	}
+	el, ok := z.sl.Ceil(ZElem{Score: score})
+	if !ok {
+		return n
+	}
+	rank, ok := z.sl.Rank(el)
+	if !ok {
+		return n
+	}
+	return rank
 }
 
 // LexRangeLoc is ScoreRangeLoc over member bytes: the window of elements

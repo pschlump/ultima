@@ -480,6 +480,19 @@ var configParams = []configParam{
 			}
 			return resp.Value{}, false
 		}},
+	{name: "function-library-path",
+		get: func(e *Engine) string {
+			if e.Scripts == nil {
+				return "./functions"
+			}
+			return e.Scripts.FunctionLibraryPath()
+		},
+		set: func(e *Engine, v string) (resp.Value, bool) {
+			if e.Scripts != nil {
+				e.Scripts.SetFunctionLibraryPath(v)
+			}
+			return resp.Value{}, false
+		}},
 	// M8e R3 VM pool knobs (Ultima extensions) — read-only: the pool is
 	// built at scripting-engine construction.
 	{name: "script-vm-pool-size",

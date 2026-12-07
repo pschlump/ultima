@@ -43,6 +43,9 @@ type ScriptConfig struct {
 	// RngSeed bases math.random seeding inside scripts (S6); 0 = derive
 	// from the server run-id.
 	RngSeed int64 `json:"script_rng_seed" default:"0"`
+	// FunctionLibraryPath is an OS-path-list (colon-separated on Unix)
+	// searched for relative file names passed to FUNCTION LOAD and DIFF.
+	FunctionLibraryPath string `json:"function_library_path" default:"./functions"`
 	// VMPoolSize is the per-script idle depth of the M8e R3 VM pool
 	// (lib/scripting/pool.go). 0 disables pooling — the pre-M8e
 	// fresh-VM-per-run path.

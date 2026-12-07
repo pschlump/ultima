@@ -187,6 +187,9 @@ func init() {
 	def("eval_ro", -3, []string{"readonly", "noscript", "stale", "skip_monitor", "no_mandatory_keys", "movablekeys"}, 0, 0, 0, "scripting", cmdEvalRO)
 	def("evalsha_ro", -3, []string{"readonly", "noscript", "stale", "skip_monitor", "no_mandatory_keys", "movablekeys"}, 0, 0, 0, "scripting", cmdEvalShaRO)
 	def("script", -2, []string{"noscript"}, 0, 0, 0, "scripting", cmdScript)
+	def("fcall", -3, []string{"noscript", "stale", "no_mandatory_keys", "movablekeys"}, 0, 0, 0, "scripting", cmdFCall)
+	def("fcall_ro", -3, []string{"readonly", "noscript", "stale", "no_mandatory_keys", "movablekeys"}, 0, 0, 0, "scripting", cmdFCallRO)
+	def("function", -2, []string{"write", "noscript"}, 0, 0, 0, "scripting", cmdFunction)
 
 	// server
 	def("info", -1, []string{"readonly"}, 0, 0, 0, "server", cmdInfo)

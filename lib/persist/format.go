@@ -30,11 +30,13 @@ import (
 // Snapshot file layout (all integers little-endian):
 //
 //	magic    "ULTIMA01" (8 bytes)
-//	version  u32 (currently 1)
+//	version  u32 (currently 2; version 1 is still readable)
 //	shards   u32   dbs u32   savedAtMs i64   flags u32 (bit0: LZW payloads)
 //	segments..., each:
 //	  db u32   shard u32   entries u32   payloadLen u32   payloadCRC u64
 //	  payload (payloadLen bytes; LZW-compressed when flags bit0 set)
+//	optional v2 library segment: DB=0xffffffff, Entries=library count;
+//	  each library is name, source, origin strings
 //	trailer  u64 — CRC-64 of every byte before the trailer
 //
 // Entry payload record:
@@ -46,9 +48,10 @@ import (
 // pairs; zset = u32 count + count × (member bytes, score f64).
 const (
 	snapshotMagic   = "ULTIMA01"
-	snapshotVersion = 1
+	snapshotVersion = 2
 
-	flagCompress = 1 << 0
+	flagCompress      = 1 << 0
+	functionSegmentDB = ^uint32(0)
 
 	tagString = 0
 	tagList   = 1

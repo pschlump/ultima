@@ -127,7 +127,7 @@ Request flow: each front-end parses its wire format, calls
 **Commands**: the registry is `lib/commands/table.go`. Coverage: P0
 (connection/strings/keyspace/server), P1 (hash/list/set/zset incl. scans),
 P2 (transactions, classic pub/sub, blocking list/zset ops), keyspace
-notifications (M5a), MONITOR (M6d), Lua scripting (EVAL*/SCRIPT, M8), and
+notifications (M5a), MONITOR (M6d), Lua scripting (EVAL*/SCRIPT, M8), Redis Functions (FUNCTION/FCALL/FCALL_RO), and
 the M8 tail (streams, bitfield, geo, PF*). Ultima reports Redis
 compatibility version 7.2.7 (`commands.CompatVersion`).
 
@@ -193,7 +193,8 @@ lib/persist/         persistence (§13.1, D9): format.go (snapshot codec), snaps
                      manager.go (save rules, fsync policies, restore-before-serve)
 lib/scripting/       Lua scripting (§7 P3, D12): scripting.go (Manager: script cache,
                      run state, BUSY/KILL, deadlines, RNG), pool.go (M8e R3 VM pool +
-                     recycling), bridge.go (redis.* host functions), convert.go
+                     recycling), functions.go (persistent function libraries, file search,
+                     dump/restore), bridge.go (redis.* host functions), convert.go
                      (Lua⇄RESP conversion, S7)
 web/                 web UI (§10.2): React+TS+vite (bun); embed.go (//go:embed all:dist
                      with committed placeholder) + handler.go (SPA fallback).

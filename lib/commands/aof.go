@@ -96,7 +96,14 @@ func (e *Engine) capturePersist(cs *ConnState, def *CmdDef, name string, args []
 		return
 	}
 	build := p.AppendOnly()
-	argv, keyHint, ok := rewriteForPersist(name, args, v, build)
+	var argv [][]byte
+	var keyHint []byte
+	var ok bool
+	if name == "function" {
+		argv, keyHint, ok = e.rewriteFunctionForPersist(args, v, build)
+	} else {
+		argv, keyHint, ok = rewriteForPersist(name, args, v, build)
+	}
 	if !ok {
 		return
 	}
@@ -109,6 +116,46 @@ func (e *Engine) capturePersist(cs *ConnState, def *CmdDef, name string, args []
 		hint = e.Shards.ShardIndex(keyHint)
 	}
 	p.LogCommand(hint, cs.DB, argv)
+}
+
+func (e *Engine) rewriteFunctionForPersist(args [][]byte, v resp.Value, build bool) (argv [][]byte, keyHint []byte, ok bool) {
+	if len(args) < 2 || v.Kind == resp.KindError {
+		return nil, nil, false
+	}
+	sub := lowerASCII(args[1])
+	switch sub {
+	case "load":
+		if v.Kind != resp.KindSimpleString || e.Scripts == nil {
+			return nil, nil, false
+		}
+		info, found := e.Scripts.Library(v.Str)
+		if !found {
+			return nil, nil, false
+		}
+		if !build {
+			return nil, nil, true
+		}
+		argv = [][]byte{[]byte("FUNCTION"), []byte("LOAD")}
+		for _, arg := range args[2:] {
+			if lowerASCII(arg) == "replace" {
+				argv = append(argv, []byte("REPLACE"))
+				break
+			}
+		}
+		if info.Origin != "" {
+			argv = append(argv, []byte("ORIGIN"), []byte(info.Origin))
+		}
+		// File-based loads are canonicalized to inline source so replay does
+		// not depend on the origin machine's function_library_path.
+		return append(argv, []byte(info.Source)), nil, true
+	case "delete", "flush", "restore":
+		if !build {
+			return nil, nil, true
+		}
+		return cloneArgs(args), nil, true
+	default:
+		return nil, nil, false
+	}
 }
 
 // rewriteForPersist maps (command, reply) to the deterministic argv to

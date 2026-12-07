@@ -122,6 +122,10 @@ func cmdScript(e *Engine, _ *ConnState, args [][]byte) resp.Value {
 // probed against 7.2.7 (docs/Redis-Errors.md §5). wrote reports a
 // successful write (SCRIPT KILL's UNKILLABLE gate).
 func (e *Engine) runScriptCommand(cs *ConnState, argv []string, ro bool) (resp.Value, bool) {
+	return e.runScriptCommandOptions(cs, argv, ro, false)
+}
+
+func (e *Engine) runScriptCommandOptions(cs *ConnState, argv []string, ro, allowOOM bool) (resp.Value, bool) {
 	args := make([][]byte, len(argv))
 	for i, a := range argv {
 		args[i] = []byte(a)
@@ -146,7 +150,7 @@ func (e *Engine) runScriptCommand(cs *ConnState, argv []string, ro bool) (resp.V
 	}
 	// OOM gate, mirroring Execute's (S9): denyoom commands are rejected
 	// when eviction can't get back under the limit.
-	if e.Shards.OverMemory() && slices.Contains(d.Flags, "denyoom") {
+	if e.Shards.OverMemory() && !allowOOM && slices.Contains(d.Flags, "denyoom") {
 		outOfMem := true
 		if e.Shards.Policy() != shard.PolicyNoEviction {
 			outOfMem = e.Shards.EvictNow(cs.tok)

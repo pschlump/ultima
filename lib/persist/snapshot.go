@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/pschlump/ultima/lib/scripting"
 	"github.com/pschlump/ultima/lib/shard"
 )
 
@@ -26,6 +27,7 @@ type Manifest struct {
 		Entries int    `json:"entries"`
 		CRC     uint64 `json:"crc"`
 	} `json:"segments"`
+	Functions []scripting.LibrarySnapshot `json:"functions,omitempty"`
 }
 
 // WriteSnapshot dumps the whole keyspace to dir/dbfilename (atomically,
@@ -38,17 +40,22 @@ type Manifest struct {
 // without the pause (per-shard point-in-time — the documented divergence
 // from fork-RDB, §13.1).
 func WriteSnapshot(eng *shard.Engine, dir, dbfilename string, compress bool) (*Manifest, error) {
-	return writeSnapshot(eng, 0, dir, dbfilename, compress)
+	return writeSnapshot(eng, 0, dir, dbfilename, compress, nil)
 }
 
 // WriteSnapshotTok is WriteSnapshot inside a PauseAll pause: segment
 // dumps must carry the pause token or they deadlock against the parked
 // shard goroutines.
 func WriteSnapshotTok(eng *shard.Engine, tok uint64, dir, dbfilename string, compress bool) (*Manifest, error) {
-	return writeSnapshot(eng, tok, dir, dbfilename, compress)
+	return writeSnapshot(eng, tok, dir, dbfilename, compress, nil)
 }
 
-func writeSnapshot(eng *shard.Engine, tok uint64, dir, dbfilename string, compress bool) (*Manifest, error) {
+// WriteSnapshotLibrariesTok includes Lua function source in the v2 snapshot.
+func WriteSnapshotLibrariesTok(eng *shard.Engine, tok uint64, dir, dbfilename string, compress bool, libraries []scripting.LibrarySnapshot) (*Manifest, error) {
+	return writeSnapshot(eng, tok, dir, dbfilename, compress, libraries)
+}
+
+func writeSnapshot(eng *shard.Engine, tok uint64, dir, dbfilename string, compress bool, libraries []scripting.LibrarySnapshot) (*Manifest, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
@@ -57,12 +64,13 @@ func writeSnapshot(eng *shard.Engine, tok uint64, dir, dbfilename string, compre
 
 	now := time.Now()
 	m := &Manifest{
-		Version:  snapshotVersion,
-		SavedAt:  now.UnixMilli(),
-		Shards:   eng.ShardCount(),
-		DBs:      eng.MaxDBs(),
-		Compress: compress,
-		File:     dbfilename,
+		Version:   snapshotVersion,
+		SavedAt:   now.UnixMilli(),
+		Shards:    eng.ShardCount(),
+		DBs:       eng.MaxDBs(),
+		Compress:  compress,
+		File:      dbfilename,
+		Functions: append([]scripting.LibrarySnapshot(nil), libraries...),
 	}
 
 	var out []byte
@@ -121,6 +129,23 @@ func writeSnapshot(eng *shard.Engine, tok uint64, dir, dbfilename string, compre
 			}{DB: db, Shard: sh, Entries: int(n), CRC: crc})
 		}
 	}
+	var libraryPayload []byte
+	for _, library := range libraries {
+		libraryPayload = appendStr(libraryPayload, library.Name)
+		libraryPayload = appendStr(libraryPayload, library.Source)
+		libraryPayload = appendStr(libraryPayload, library.Origin)
+	}
+	libraryBody := libraryPayload
+	if compress {
+		libraryBody = compressPayload(libraryPayload)
+	}
+	out = appendSegHeader(out, segHeader{
+		DB:         functionSegmentDB,
+		Entries:    uint32(len(libraries)),
+		PayloadLen: uint32(len(libraryBody)),
+		PayloadCRC: crcOf(libraryPayload),
+	})
+	out = append(out, libraryBody...)
 	out = appendU64(out, crcOf(out))
 
 	if err := os.WriteFile(tmp, out, 0o644); err != nil {
@@ -155,12 +180,13 @@ func LoadSnapshot(eng *shard.Engine, dir, dbfilename string) (*Manifest, error) 
 	if string(d.take(len(snapshotMagic))) != snapshotMagic {
 		return nil, errBadMagic
 	}
-	if v := d.u32(); v != snapshotVersion {
-		return nil, fmt.Errorf("%w: %d", errVersion, v)
+	version := d.u32()
+	if version == 0 || version > snapshotVersion {
+		return nil, fmt.Errorf("%w: %d", errVersion, version)
 	}
 	shards := int(d.u32())
 	dbs := int(d.u32())
-	m := &Manifest{Version: snapshotVersion, SavedAt: d.i64(), Shards: shards, DBs: dbs}
+	m := &Manifest{Version: int(version), SavedAt: d.i64(), Shards: shards, DBs: dbs}
 	flags := d.u32()
 	m.Compress = flags&flagCompress != 0
 	if d.err != nil {
@@ -193,6 +219,22 @@ func LoadSnapshot(eng *shard.Engine, dir, dbfilename string) (*Manifest, error) 
 		}
 		if crcOf(payload) != h.PayloadCRC {
 			return nil, fmt.Errorf("%w: segment db=%d shard=%d", errBadCRC, h.DB, h.Shard)
+		}
+		if h.DB == functionSegmentDB {
+			if version < 2 {
+				return nil, fmt.Errorf("persist: function segment in snapshot version %d", version)
+			}
+			libraries := &decoder{b: payload}
+			for i := uint32(0); i < h.Entries; i++ {
+				library := scripting.LibrarySnapshot{
+					Name: libraries.str(), Source: libraries.str(), Origin: libraries.str(),
+				}
+				if libraries.err != nil {
+					return nil, fmt.Errorf("persist: function library %d: %w", i, libraries.err)
+				}
+				m.Functions = append(m.Functions, library)
+			}
+			continue
 		}
 		ed := &decoder{b: payload}
 		sh := int(h.Shard)

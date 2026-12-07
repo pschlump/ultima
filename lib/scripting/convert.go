@@ -269,6 +269,16 @@ func arrayToLua(elems []resp.Value, respVer int) host.Value {
 // verbatim path, where Redis renders "ERR ERR already" — Redis's true
 // distinguisher is the metatable, not the text.
 func ErrorReply(sha string, se *host.ScriptError) resp.Value {
+	return errorReplyForChunk(sha, "user_script", se)
+}
+
+// FunctionErrorReply renders a registered callback failure using Redis's
+// user_function chunk and the function name as the script identity.
+func FunctionErrorReply(name string, se *host.ScriptError) resp.Value {
+	return errorReplyForChunk(name, "user_function", se)
+}
+
+func errorReplyForChunk(identity, chunk string, se *host.ScriptError) resp.Value {
 	line := se.Line
 	if line <= 0 {
 		// The deadline/kill error carries no line (gopher-lua ledger row
@@ -289,16 +299,16 @@ func ErrorReply(sha string, se *host.ScriptError) resp.Value {
 	} else if v.Kind == host.KindString && isErrorCodePrefixed(v.Str) {
 		text = v.Str // the redis.call error class: verbatim
 	} else {
-		text = "ERR " + luaErrorMessage(v, line)
+		text = "ERR " + luaErrorMessage(v, line, chunk)
 	}
-	return resp.Err(fmt.Sprintf("%s script: %s, on @user_script:%d.", text, sha, line))
+	return resp.Err(fmt.Sprintf("%s script: %s, on @%s:%d.", text, identity, chunk, line))
 }
 
 // isErrorCodePrefixed reports whether an error string begins with a
 // Redis error-code word (an all-caps token followed by a space) and no
 // Lua position prefix — the shape of errors redis.call raises.
 func isErrorCodePrefixed(s string) bool {
-	if strings.HasPrefix(s, "user_script:") {
+	if strings.HasPrefix(s, "user_script:") || strings.HasPrefix(s, "user_function:") {
 		return false
 	}
 	i := strings.IndexByte(s, ' ')
@@ -317,14 +327,14 @@ func isErrorCodePrefixed(s string) bool {
 // luaErrorMessage renders a non-table error value the way Redis does:
 // strings verbatim (error() already positioned them), numbers with the
 // position prefix (Redis tostrings them there), other kinds plain.
-func luaErrorMessage(v host.Value, line int) string {
+func luaErrorMessage(v host.Value, line int, chunk string) string {
 	switch v.Kind {
 	case host.KindString:
 		return v.Str
 	case host.KindNumber:
-		return fmt.Sprintf("user_script:%d: %s", line, NumToArg(v.Num))
+		return fmt.Sprintf("%s:%d: %s", chunk, line, NumToArg(v.Num))
 	case host.KindInteger:
-		return fmt.Sprintf("user_script:%d: %d", line, v.Int)
+		return fmt.Sprintf("%s:%d: %d", chunk, line, v.Int)
 	case host.KindTrue:
 		return "true"
 	case host.KindFalse:

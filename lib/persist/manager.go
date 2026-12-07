@@ -11,6 +11,7 @@ import (
 
 	"github.com/pschlump/ultima/lib/commands"
 	"github.com/pschlump/ultima/lib/resp"
+	"github.com/pschlump/ultima/lib/scripting"
 	"github.com/pschlump/ultima/lib/shard"
 )
 
@@ -104,8 +105,14 @@ func (m *Manager) Start(cmdEng *commands.Engine) error {
 			m.loading.Store(false)
 			return fmt.Errorf("persist: snapshot load: %w", err)
 		}
+		if cmdEng.Scripts != nil {
+			if err := cmdEng.Scripts.RestoreSnapshotLibraries(man.Functions); err != nil {
+				m.loading.Store(false)
+				return fmt.Errorf("persist: snapshot function restore: %w", err)
+			}
+		}
 		m.lastSaveUnix.Store(man.SavedAt / 1000)
-		restored = fmt.Sprintf("snapshot (%d segments)", len(man.Segments))
+		restored = fmt.Sprintf("snapshot (%d segments, %d libraries)", len(man.Segments), len(man.Functions))
 	}
 	m.loading.Store(false)
 
@@ -197,7 +204,11 @@ func (m *Manager) Save() error {
 }
 
 func (m *Manager) saveLocked(tok uint64) error {
-	man, err := WriteSnapshotTok(m.shards, tok, m.cfg.Dir, m.cfg.DbFilename, m.cfg.Compress)
+	var libraries []scripting.LibrarySnapshot
+	if m.cmdEng.Scripts != nil {
+		libraries = m.cmdEng.Scripts.LibrarySnapshots()
+	}
+	man, err := WriteSnapshotLibrariesTok(m.shards, tok, m.cfg.Dir, m.cfg.DbFilename, m.cfg.Compress, libraries)
 	if err != nil {
 		m.lastBgsaveStatus.Store("err: " + err.Error())
 		return err
@@ -265,7 +276,11 @@ func (m *Manager) BGRewriteAOF() error {
 		for !m.cmdEng.PersistQuiesced() {
 			time.Sleep(time.Millisecond)
 		}
-		if err := aof.rewrite(m.shards, tok); err != nil {
+		var libraries []scripting.LibrarySnapshot
+		if m.cmdEng.Scripts != nil {
+			libraries = m.cmdEng.Scripts.LibrarySnapshots()
+		}
+		if err := aof.rewrite(m.shards, tok, libraries); err != nil {
 			m.lastRewriteStatus.Store("err: " + err.Error())
 			m.logger.Error("persist: BGREWRITEAOF failed", "err", err)
 			return

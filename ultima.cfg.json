@@ -16,5 +16,8 @@
     "save": "3600 1 300 100 60 10000",
     "snapshot_compress": false
   },
+  "script": {
+    "function_library_path": "./functions"
+  },
   "debug": { "enabled": { "dump.commands": false } }
 }

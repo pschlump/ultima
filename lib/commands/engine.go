@@ -489,7 +489,7 @@ func (e *Engine) Execute(cs *ConnState, args [][]byte) resp.Value {
 	if e.Scripts != nil && e.Scripts.BusyTimeout() {
 		allowed := false
 		switch name {
-		case "script":
+		case "script", "function":
 			allowed = len(args) > 1 && lowerASCII(args[1]) == "kill"
 		case "multi", "discard", "watch", "unwatch", "auth", "hello", "quit", "reset":
 			allowed = true
@@ -656,11 +656,12 @@ func monitorArgs(args [][]byte) [][]byte {
 // known subcommands, for the subscribe-mode gate's fullname rendering
 // (Redis reports "config|get"-style canonical names there).
 var containerSubs = map[string]map[string]struct{}{
-	"config":  {"get": {}, "set": {}},
-	"client":  {"setname": {}, "getname": {}, "id": {}, "setinfo": {}},
-	"command": {"count": {}, "info": {}},
-	"pubsub":  {"channels": {}, "numsub": {}, "numpat": {}},
-	"script":  {"load": {}, "exists": {}, "flush": {}, "kill": {}, "debug": {}, "help": {}},
+	"config":   {"get": {}, "set": {}},
+	"client":   {"setname": {}, "getname": {}, "id": {}, "setinfo": {}},
+	"command":  {"count": {}, "info": {}},
+	"pubsub":   {"channels": {}, "numsub": {}, "numpat": {}},
+	"script":   {"load": {}, "exists": {}, "flush": {}, "kill": {}, "debug": {}, "help": {}},
+	"function": {"load": {}, "delete": {}, "flush": {}, "list": {}, "show": {}, "diff": {}, "compare": {}, "path": {}, "dump": {}, "restore": {}, "stats": {}, "kill": {}, "help": {}},
 }
 
 // gatedFullname renders the canonical fullname Redis reports in the

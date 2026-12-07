@@ -103,3 +103,29 @@ snapshot convention (materialize the range under RLock, then iterate the copy).
 - Pluto: `skip_list/skip_list.go`, `skip_list_ts/`
 - Redis: `note/redis/src/t_zset.c` (zskiplist, `zslRank`, `zslFirstInRange`,
   `zslDeleteRangeByScore`, `zslDeleteRangeByRank`)
+
+## Integration update — pluto v0.1.31
+
+Ultima now consumes pluto v0.1.31. The releases after v0.1.20 primarily add
+search, compressed-set, spatial/vector, and verification packages; they do not
+change the implementation of the pluto packages currently used by Ultima.
+
+The range-navigation additions already present in v0.1.20 are now used by
+`types.ZSet.ScoreRangeLoc`. Each score boundary is found with skiplist `Ceil`
+followed by exact `Rank`, replacing a binary search whose every probe called
+`AtIndex`. This reduces score-bound lookup from O((log n)²) to O(log n) and
+preserves inclusive, exclusive, duplicate-score, and infinite-bound semantics.
+
+`LexRangeLoc` deliberately retains its existing implementation. Redis BYLEX
+ordering assumes equal scores, while score-first skiplist navigation cannot
+preserve the current behavior for arbitrary mixed-score inputs without an
+additional lexicographic index. The newer `RangeOf` API is also not a universal
+replacement: materializing a range is useful for iteration but would make
+`ZCOUNT` linear in the number of matching elements.
+
+Benchmarks on Apple M4 Max, five runs, with no allocations in either version:
+
+| Entries | Before | After | Improvement |
+|---|---:|---:|---:|
+| 100 | ~138 ns | ~29 ns | ~4.7× |
+| 10,000 | ~683 ns | ~286 ns | ~2.4× |

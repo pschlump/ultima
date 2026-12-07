@@ -75,10 +75,16 @@ func (m *Manager) redisCallCommon(vm *host.VM, args []host.Value, pcall bool) ([
 		}
 	}
 	r := m.findRun(vm)
-	if r == nil || r.call == nil {
-		return fail("ERR redis.call is not available in this build")
+	if r == nil || r.call == nil && r.functionCall == nil {
+		return fail("ERR redis.call is not available during library registration")
 	}
-	reply, wrote := r.call(argv)
+	var reply resp.Value
+	var wrote bool
+	if r.functionCall != nil {
+		reply, wrote = r.functionCall(argv, r.ro, r.allowOOM)
+	} else {
+		reply, wrote = r.call(argv)
+	}
 	if wrote {
 		r.wrote.Store(true)
 	}
@@ -211,6 +217,16 @@ func (m *Manager) RunErrorReply(sha string, err error) resp.Value {
 	}
 	m.logger.Error("lua engine-level failure", "sha", sha, "err", err)
 	return resp.Err("ERR Internal error running script")
+}
+
+// FunctionRunErrorReply is the FCALL counterpart of RunErrorReply.
+func (m *Manager) FunctionRunErrorReply(name string, err error) resp.Value {
+	var se *host.ScriptError
+	if errors.As(err, &se) {
+		return FunctionErrorReply(name, se)
+	}
+	m.logger.Error("lua function engine-level failure", "function", name, "err", err)
+	return resp.Err("ERR Internal error running function")
 }
 
 // CompileErrorReply wraps a frontend compile error in Redis's form. The

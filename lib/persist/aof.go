@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/pschlump/ultima/lib/resp"
+	"github.com/pschlump/ultima/lib/scripting"
 	"github.com/pschlump/ultima/lib/shard"
 	"github.com/pschlump/ultima/lib/types"
 )
@@ -211,10 +212,20 @@ func (s *aofSet) closeAll() {
 // non-idempotent effects like INCR/RPUSH on replay). This makes the
 // rewrite stop-the-world — the documented divergence from Redis's
 // fork-based rewrite (§13.1), traded for exactness without COW.
-func (s *aofSet) rewrite(eng *shard.Engine, tok uint64) error {
+func (s *aofSet) rewrite(eng *shard.Engine, tok uint64, libraries []scripting.LibrarySnapshot) error {
 	nowMs := nowUnixMs()
 	for i, l := range s.logs {
 		var out []byte
+		if i == 0 {
+			for _, library := range libraries {
+				argv := [][]byte{[]byte("FUNCTION"), []byte("LOAD"), []byte("REPLACE")}
+				if library.Origin != "" {
+					argv = append(argv, []byte("ORIGIN"), []byte(library.Origin))
+				}
+				argv = append(argv, []byte(library.Source))
+				out = appendAOFCommand(out, stampRecord(0, s.seq.Add(1), argv))
+			}
+		}
 		for db := 0; db < eng.MaxDBs(); db++ {
 			eng.DoTok(tok, i, func(sh *shard.Shard) {
 				sh.DumpDB(db, nowMs, func(key string, e *shard.Entry) bool {

@@ -69,7 +69,10 @@ type Config struct {
 	RunID string
 	// CompatVersion is reported as redis.REDIS_VERSION.
 	CompatVersion string
-	Logger        *slog.Logger
+	// FunctionLibraryPath is an OS-path-list of directories searched by
+	// FUNCTION LOAD and FUNCTION DIFF when source is file-based.
+	FunctionLibraryPath string
+	Logger              *slog.Logger
 
 	// VMPoolSize is the per-script idle depth of the M8e R3 VM pool
 	// (pool.go); 0 disables pooling — the pre-M8e fresh-VM-per-run path.
@@ -117,6 +120,12 @@ type Manager struct {
 	// budgetBytes is MaxMemoryMB in bytes — the pool's heap watermark base.
 	budgetBytes int64
 
+	// functions holds persistent named Lua libraries. A library's VM and
+	// callbacks remain alive under functionsMu for the whole FCALL.
+	functionsMu  sync.RWMutex
+	functions    map[string]*functionLibrary
+	functionPath atomic.Value // string: OS path list for file-based libraries
+
 	// The M8e R3 per-script VM pool (pool.go). poolMu guards pool, vmMeta,
 	// poolEpoch, poolIdle, and closed; the counters are atomic.
 	poolMu        sync.Mutex
@@ -133,12 +142,15 @@ type Manager struct {
 
 // run is one in-flight script execution.
 type run struct {
-	vm      *host.VM
-	sha     string
-	ro      bool // EVAL_RO/EVALSHA_RO: writes are rejected
-	call    CallPath
-	start   time.Time
-	respVer int // redis.setresp (2 or 3)
+	vm           *host.VM
+	sha          string
+	ro           bool // EVAL_RO/EVALSHA_RO or a no-writes function
+	call         CallPath
+	functionCall FunctionCallPath
+	functionName string
+	allowOOM     bool
+	start        time.Time
+	respVer      int // redis.setresp (2 or 3)
 
 	wrote  atomic.Bool // a write command succeeded (SCRIPT KILL's UNKILLABLE)
 	killed atomic.Bool // SCRIPT KILL requested (drives the client error text)
@@ -154,13 +166,15 @@ func New(cfg Config) (*Manager, error) {
 		logger = slog.Default()
 	}
 	m := &Manager{
-		cfg:    cfg,
-		logger: logger,
-		cache:  map[string]*host.Script{},
-		runs:   map[*host.VM]*run{},
-		pool:   map[string][]*poolEntry{},
-		vmMeta: map[*host.VM]*poolEntry{},
+		cfg:       cfg,
+		logger:    logger,
+		cache:     map[string]*host.Script{},
+		runs:      map[*host.VM]*run{},
+		functions: map[string]*functionLibrary{},
+		pool:      map[string][]*poolEntry{},
+		vmMeta:    map[*host.VM]*poolEntry{},
 	}
+	m.functionPath.Store(cfg.FunctionLibraryPath)
 	m.eng = host.NewEngine(
 		host.WithMemoryBudgetBytes(int64(cfg.MaxMemoryMB)<<20),
 		// Redis 7.2.7 script environment lockdown (script_lua.c +
@@ -192,6 +206,7 @@ func New(cfg Config) (*Manager, error) {
 // Close shuts the engine down; live VMs finish their runs. Pooled idle VMs
 // are closed first; a VM leased at Close is closed on its release.
 func (m *Manager) Close() error {
+	m.closeLibraries()
 	m.poolMu.Lock()
 	m.closed = true
 	closers := m.drainPoolLocked()
@@ -363,37 +378,31 @@ func (m *Manager) RunOnVM(ctx context.Context, vm *host.VM, s *host.Script, keys
 		m.runMu.Unlock()
 	}()
 
-	opt := host.RunOptions{Keys: keys, Argv: argv}
-	if d := m.hardDeadlineMs.Load(); d > 0 {
-		opt.Deadline = time.Duration(d) * time.Millisecond
-	}
-	// S6: per-run seed — base ⊕ a scrambled run counter.
-	seq := m.runSeq.Add(1)
-	opt.Seed = m.rngSeed.Load() + int64(seq*0x9E3779B97F4A7C15)
+	opt := m.nextRunOptions()
+	opt.Keys, opt.Argv = keys, argv
 
 	res, err := vm.Run(ctx, s, opt)
 	if err != nil {
-		var se *host.ScriptError
-		if errors.As(err, &se) && se.Line == 0 && se.ErrValue.Kind == host.KindString &&
-			se.ErrValue.Str == "context deadline exceeded" {
-			// The deadline class: the watchdog flag fired (a script
-			// erroring with this exact text would carry a position
-			// prefix, and the C runtime stages no line for the deadline
-			// poll — gopher-lua ledger row 37).
-			if r.killed.Load() {
-				// SCRIPT KILL landed: Redis's text (decision S5 keeps
-				// the partial effects either way).
-				se.ErrValue = host.String("ERR Script killed by user with SCRIPT KILL...")
-			} else {
-				// The hard watchdog deadline (S5 divergence: Redis
-				// cannot preempt, so there is no parity text).
-				se.ErrValue = host.String("ERR Script killed by the hard execution deadline (script_hard_deadline_ms)")
-			}
-			se.Line = 1
-			return res, r.respVer, se
-		}
+		return res, r.respVer, normalizeRunError(r, err)
 	}
-	return res, r.respVer, err
+	return res, r.respVer, nil
+}
+
+func normalizeRunError(r *run, err error) error {
+	var se *host.ScriptError
+	if errors.As(err, &se) && se.Line == 0 && se.ErrValue.Kind == host.KindString &&
+		se.ErrValue.Str == "context deadline exceeded" {
+		// The deadline class: the watchdog flag fired (a script erroring
+		// with this exact text would carry a position prefix).
+		if r.killed.Load() {
+			se.ErrValue = host.String("ERR Script killed by user with SCRIPT KILL...")
+		} else {
+			se.ErrValue = host.String("ERR Script killed by the hard execution deadline (script_hard_deadline_ms)")
+		}
+		se.Line = 1
+		return se
+	}
+	return err
 }
 
 // BusyTimeout reports whether a script is running past the soft limit —
@@ -422,14 +431,19 @@ const (
 	KillOK
 )
 
-// Kill requests termination of the running script (SCRIPT KILL): the
-// guest's deadline flag is tripped and the run unwinds at the next loop
-// back-edge. A script that already wrote is unkillable in Redis terms
-// (S5's hard deadline still bounds it).
-func (m *Manager) Kill() KillOutcome {
+// Kill requests termination of the running ephemeral script (SCRIPT KILL).
+func (m *Manager) Kill() KillOutcome { return m.killKind(false) }
+
+// KillFunction requests termination of the running registered callback.
+func (m *Manager) KillFunction() KillOutcome { return m.killKind(true) }
+
+func (m *Manager) killKind(function bool) KillOutcome {
 	m.runMu.Lock()
 	defer m.runMu.Unlock()
 	for _, r := range m.runs {
+		if (r.functionName != "") != function {
+			return KillNotBusy
+		}
 		if r.wrote.Load() {
 			return KillUnkillable
 		}

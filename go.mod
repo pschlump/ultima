@@ -11,9 +11,9 @@ require (
 	github.com/gorilla/websocket v1.5.3
 	github.com/oapi-codegen/runtime v1.6.0
 	github.com/prometheus/client_golang v1.24.1
-	github.com/pschlump/gopher-lua v0.0.8
+	github.com/pschlump/gopher-lua v0.0.9
 	github.com/pschlump/htotp v1.1.2
-	github.com/pschlump/pluto v0.1.20
+	github.com/pschlump/pluto v0.1.31
 	go.uber.org/goleak v1.3.0
 	golang.org/x/crypto v0.55.0
 	google.golang.org/grpc v1.83.2

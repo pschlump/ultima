@@ -157,6 +157,9 @@
     { "name": "evalsha", "group": "scripting", "status": "implemented", "since": "M8", "notes": "SHA-1 cache lookup; NOSCRIPT on miss" },
     { "name": "eval_ro", "group": "scripting", "status": "implemented", "since": "M8", "notes": "writes rejected with the probed 7.2.7 text" },
     { "name": "evalsha_ro", "group": "scripting", "status": "implemented", "since": "M8", "notes": "" },
-    { "name": "script", "group": "scripting", "status": "implemented", "since": "M8", "notes": "LOAD/EXISTS/FLUSH/KILL/HELP; DEBUG refused (no debug hooks in the wasm backend)" }
+    { "name": "script", "group": "scripting", "status": "implemented", "since": "M8", "notes": "LOAD/EXISTS/FLUSH/KILL/HELP; DEBUG refused" },
+    { "name": "fcall", "group": "scripting", "status": "implemented", "since": "M9+", "notes": "Named Lua library callbacks; atomic under PauseAll; effects-only AOF" },
+    { "name": "fcall_ro", "group": "scripting", "status": "implemented", "since": "M9+", "notes": "Requires the function's no-writes registration flag" },
+    { "name": "function", "group": "scripting", "status": "implemented", "since": "M9+", "notes": "LOAD/DELETE/FLUSH/LIST/DUMP/RESTORE/STATS/KILL/HELP plus file PATH/SHOW/DIFF/COMPARE" }
   ]
 }

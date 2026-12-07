@@ -145,17 +145,18 @@ func start(cfg *config.Config, logger *slog.Logger) (*servers, error) {
 	// feeds the soft BUSY limit, the hard watchdog deadline (S5), the
 	// per-VM memory budget, and the deterministic RNG seed base (S6).
 	s.scripts, err = scripting.New(scripting.Config{
-		LuaTimeLimitMs: cfg.Script.LuaTimeLimitMs,
-		HardDeadlineMs: cfg.Script.HardDeadlineMs,
-		MaxMemoryMB:    cfg.Script.MaxMemoryMB,
-		RngSeed:        cfg.Script.RngSeed,
-		RunID:          eng.RunID,
-		CompatVersion:  commands.CompatVersion,
-		Logger:         logger,
-		VMPoolSize:     cfg.Script.VMPoolSize,
-		VMPoolMax:      cfg.Script.VMPoolMax,
-		VMRecycleRuns:  cfg.Script.VMRecycleRuns,
-		VMRecyclePct:   cfg.Script.VMRecyclePct,
+		LuaTimeLimitMs:      cfg.Script.LuaTimeLimitMs,
+		HardDeadlineMs:      cfg.Script.HardDeadlineMs,
+		MaxMemoryMB:         cfg.Script.MaxMemoryMB,
+		RngSeed:             cfg.Script.RngSeed,
+		RunID:               eng.RunID,
+		CompatVersion:       commands.CompatVersion,
+		FunctionLibraryPath: cfg.Script.FunctionLibraryPath,
+		Logger:              logger,
+		VMPoolSize:          cfg.Script.VMPoolSize,
+		VMPoolMax:           cfg.Script.VMPoolMax,
+		VMRecycleRuns:       cfg.Script.VMRecycleRuns,
+		VMRecyclePct:        cfg.Script.VMRecyclePct,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("scripting: %w", err)
@@ -290,11 +291,10 @@ func (s *servers) shutdown(ctx context.Context) error {
 	errs = append(errs, s.httpSrv.Shutdown(ctx))
 	errs = append(errs, s.respSrv.Close()) // closes the listener and all conns
 	s.wssess.Close()                       // expire retained WS sessions (§9.4)
-	_ = s.scripts.Close()                  // no new script VMs (M8)
-	// Persist before the shard engine stops (§13.1): final fsync (+ the
-	// shutdown snapshot when save rules are configured and unsaved writes
-	// remain) needs live shard goroutines.
+	// Persist before closing script VMs or shard goroutines: the shutdown
+	// snapshot must include loaded function source and live keyspace state.
 	s.persist.Close()
+	_ = s.scripts.Close()
 	s.shards.Close()
 	return errors.Join(errs...)
 }
